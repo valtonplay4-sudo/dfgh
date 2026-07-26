@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Transmissor Ao Vivo</title>
+  <style>
+    /* Estilos nativos para garantir renderização imediata no celular */
+    html, body {
+      background-color: #0f172a !important;
+      color: #ffffff !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card {
+      background-color: #1e293b;
+      padding: 24px;
+      border-radius: 16px;
+      width: 90%;
+      max-width: 360px;
+      text-align: center;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+    }
+    h2 { margin-top: 0; color: #38bdf8; font-size: 1.4rem; }
+    p { color: #94a3b8; font-size: 0.9rem; line-height: 1.4; }
+    button {
+      width: 100%;
+      padding: 16px;
+      font-size: 1rem;
+      font-weight: bold;
+      background-color: #10b981;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      margin-top: 15px;
+      cursor: pointer;
+    }
+    button:disabled { background-color: #334155; color: #64748b; }
+    #debugBox {
+      margin-top: 15px;
+      padding: 10px;
+      background: #0f172a;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      color: #f87171;
+      text-align: left;
+      word-break: break-all;
+    }
+  </style>
+
+  <!-- Bibliotecas Firebase Compatíveis (Carregamento garantido em qualquer celular) -->
+  <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
+</head>
+<body>
+
+  <div class="card">
+    <h2>🔴 Transmissor</h2>
+    <p id="statusTxt">Status: Aguardando ação do usuário</p>
+    <button id="startBtn" onclick="iniciarTransmissao()">Ligar Câmera e Transmitir</button>
+    <div id="debugBox">Aguardando início...</div>
+  </div>
+
+  <script>
+    // Capturador universal de erros na tela do celular
+    window.onerror = function(msg, url, line) {
+      document.getElementById('debugBox').innerText = "Erro: " + msg + " (Linha: " + line + ")";
+      return false;
+    };
+
+    var firebaseConfig = {
+      apiKey: "AIzaSyAzVvOZHXy8eNhv2foHMLEB-uEaf9FmcAk",
+      authDomain: "videocall-30b62.firebaseapp.com",
+      databaseURL: "https://videocall-30b62-default-rtdb.firebaseio.com",
+      projectId: "videocall-30b62",
+      storageBucket: "videocall-30b62.firebasestorage.app",
+      messagingSenderId: "652311771429",
+      appId: "1:652311771429:web:8ea57b2d67dfc76a1f02cc"
+    };
+
+    var app, db, callRef, pc;
+
+    try {
+      firebase.initializeApp(firebaseConfig);
+      db = firebase.database();
+      callRef = db.ref('calls/sala1');
+      document.getElementById('debugBox').style.color = '#34d399';
+      document.getElementById('debugBox').innerText = "Sistema carregado com sucesso!";
+    } catch(e) {
+      document.getElementById('debugBox').innerText = "Erro ao iniciar Firebase: " + e.message;
+    }
+
+    async function iniciarTransmissao() {
+      var btn = document.getElementById('startBtn');
+      var status = document.getElementById('statusTxt');
+      var debug = document.getElementById('debugBox');
+
+      try {
+        btn.disabled = true;
+        status.innerText = "Solicitando permissão da câmera...";
+
+        await callRef.remove();
+
+        // Configuração de vídeo compatível com celulares (Android e iOS)
+        var constraints = {
+          video: { facingMode: "user" },
+          audio: true
+        };
+
+        var stream = await navigator.mediaDevices.getUserMedia(constraints);
+        status.innerText = "Câmera conectada. Estabelecendo sinal...";
+
+        pc = new RTCPeerConnection({
+          iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+        });
+
+        stream.getTracks().forEach(function(track) {
+          pc.addTrack(track, stream);
+        });
+
+        pc.onicecandidate = function(event) {
+          if (event.candidate) {
+            callRef.child('callerCandidates').push(event.candidate.toJSON());
+          }
+        };
+
+        pc.onconnectionstatechange = function() {
+          if (pc.connectionState === 'connected') {
+            status.innerText = "🔴 TRANSMITINDO AO VIVO!";
+            debug.innerText = "Conexão P2P estabelecida com sucesso.";
+          }
+        };
+
+        var offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        await callRef.child('offer').set({
+          type: offer.type,
+          sdp: offer.sdp
+        });
+
+        callRef.child('answer').on('value', async function(snapshot) {
+          var data = snapshot.val();
+          if (data && !pc.currentRemoteDescription) {
+            var answer = new RTCSessionDescription(data);
+            await pc.setRemoteDescription(answer);
+          }
+        });
+
+        callRef.child('calleeCandidates').on('child_added', function(snapshot) {
+          var candidate = new RTCIceCandidate(snapshot.val());
+          pc.addIceCandidate(candidate);
+        });
+
+      } catch (err) {
+        btn.disabled = false;
+        status.innerText = "Falha ao iniciar";
+        debug.style.color = '#f87171';
+        debug.innerText = "Erro no Celular: " + err.message;
+      }
+    }
+  </script>
+</body>
+</html>
